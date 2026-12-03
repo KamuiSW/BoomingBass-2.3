@@ -1,0 +1,38 @@
+* Standalone limited search: LP4 / BP8 / HP4
+Vw w_in 0 AC 1 0
+Lw1 w_in w_n1 0.00015 Rser=0.001
+Cw1 w_n1 0 1e-07
+Lw2 w_n1 w_out 0.00015 Rser=0.001
+Cw2 w_out 0 1e-07
+Rspw w_out w_sp 4.05
+Lspw w_sp 0 0.00018 Rser=0.001
+Rzw w_out w_z 4.7
+Czw w_z 0 8.2e-06
+Vm m_in 0 AC 1 0
+Cm1 m_in m_n1 1e-07
+Lm1 m_n1 0 0.00015 Rser=0.001
+Cm2 m_n1 m_n2 1e-07
+Lm2 m_n2 0 0.00015 Rser=0.001
+Lm3 m_n2 m_n3 0.00015 Rser=0.001
+Cm3 m_n3 0 1e-07
+Lm4 m_n3 m_n4 0.00015 Rser=0.001
+Cm4 m_n4 0 1e-07
+Rmid m_n4 m_out 1
+Rspm m_out m_sp 4.14
+Lspm m_sp 0 0.00025 Rser=0.001
+Rzm m_out m_z 4.7
+Czm m_z 0 1.5e-05
+Vt t_in 0 AC 1 180
+Ct1 t_in t_n1 1e-06
+Lt1 t_n1 0 0.00015 Rser=0.001
+Ct2 t_n1 t_out 6.8e-06
+Lt2 t_out 0 0.0033 Rser=0.001
+Rspt t_out t_sp 4.06
+Lspt t_sp 0 0.0001 Rser=0.001
+Rzt t_out t_z 4.7
+Czt t_z 0 5.6e-06
+Bsum sum_out 0 V=V(w_out)+V(m_out)+V(t_out)
+.ac dec 1000 10.0 20000.000000000004
+.options plotwinsize=0 numdgt=15
+.save V(w_out) V(m_out) V(t_out) V(sum_out)
+.end

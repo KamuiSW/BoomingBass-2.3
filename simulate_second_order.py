@@ -1,6 +1,7 @@
 import argparse
 import csv
 import json
+from itertools import product
 from pathlib import Path
 from time import perf_counter
 
@@ -11,6 +12,9 @@ SPEAKER_R = (4.05, 4.14, 4.06)
 SPEAKER_L = (0.18e-3, 0.25e-3, 0.10e-3)
 ZOBEL_R = (4.7, 4.7, 4.7)
 ZOBEL_C = (8.2e-6, 15e-6, 5.6e-6)
+
+# Signs are ordered woofer, midrange, tweeter. Test all eight by default.
+POLARITIES = tuple(product((1, -1), repeat=3))
 
 SECTIONS = (
     ("woofer_lp", "LP", 4.05, 400.0, ("L1", "C1")),
@@ -117,7 +121,7 @@ def search(frequencies, choices, args):
 
     low_voltages = []
     for low in lows:
-        voltage = args.polarity[0] * low_pass_voltage(
+        voltage = low_pass_voltage(
             s, low["parts"], loads[0], args.coil_resistance
         )
         low_voltages.append(voltage)
@@ -130,7 +134,7 @@ def search(frequencies, choices, args):
             parts = mid_hp["parts"].copy()
             parts.update(mid_lp["parts"])
 
-            voltage = args.polarity[1] * band_pass_voltage(
+            voltage = band_pass_voltage(
                 s, parts, loads[1], args.coil_resistance, args.mid_resistor
             )
 
@@ -140,7 +144,7 @@ def search(frequencies, choices, args):
     high_voltages = []
 
     for high in highs:
-        voltage = args.polarity[2] * high_pass_voltage(
+        voltage = high_pass_voltage(
             s, high["parts"], loads[2], args.coil_resistance
         )
 
@@ -152,6 +156,9 @@ def search(frequencies, choices, args):
     best_choices = None
     best_voltages = None
     checked = 0
+    polarities = [tuple(args.polarity)] if args.polarity is not None else POLARITIES
+    polarity_results = {polarity: None for polarity in polarities}
+    best_polarity = None
 
     for low_index in range(len(lows)):
         v_low = low_voltages[low_index]
@@ -159,39 +166,39 @@ def search(frequencies, choices, args):
         for mid_index in range(len(mids)):
             v_mid = mid_voltages[mid_index]
 
-            total_voltage = v_low + v_mid + high_voltages
+            # Sum signed COMPLEX voltages before converting to magnitude/dB.
+            for polarity in polarities:
+                w, m, t = polarity
+                total_voltage = w*v_low + m*v_mid + t*high_voltages
+                levels = db(total_voltage)
 
-            levels = db(total_voltage)
+                if not np.isfinite(levels).all():
+                    raise ValueError("Invalid circuit response encountered.")
 
-            if not np.isfinite(levels).all():
-                raise ValueError("Invalid circuit response encountered.")
+                ripples = np.max(levels, axis=1) - np.min(levels, axis=1)
+                rms_values = np.std(levels, axis=1)
 
-            ripples = np.max(levels, axis=1) - np.min(levels, axis=1)
-            rms_values = np.std(levels, axis=1)
-
-            for high_index in range(len(highs)):
-                score = (
-                    float(ripples[high_index]),
-                    float(rms_values[high_index]),
-                )
-
-                if score < best_score:
-                    best_score = score
-                    best_voltages = (v_low, v_mid, high_voltages[high_index])
-
+                for high_index in range(len(highs)):
+                    score = (float(ripples[high_index]), float(rms_values[high_index]))
                     mid_hp, mid_lp = mids[mid_index]
-
-                    best_choices = (
-                        lows[low_index],
-                        mid_hp,
-                        mid_lp,
-                        highs[high_index],
-                    )
-
-                checked += 1
+                    chosen = (lows[low_index], mid_hp, mid_lp, highs[high_index])
+                    previous = polarity_results[polarity]
+                    if previous is None or score < previous["score"]:
+                        polarity_results[polarity] = {
+                            "score": score,
+                            "midrange_resistor_ohm": args.mid_resistor,
+                            "components_si": {name: value for choice in chosen
+                                              for name, value in choice["parts"].items()},
+                        }
+                    if score < best_score:
+                        best_score = score
+                        best_polarity = polarity
+                        best_voltages = (w*v_low, m*v_mid, t*high_voltages[high_index])
+                        best_choices = chosen
+                    checked += 1
 
         print(
-            f"Checked {checked:,} circuits; "
+            f"Checked {checked:,} circuit/polarity combinations; "
             f"best ripple: {best_score[0]:.6f} dB"
         )
 
@@ -200,7 +207,7 @@ def search(frequencies, choices, args):
     for choice in best_choices:
         best_parts.update(choice["parts"])
 
-    return best_parts, best_choices, best_score, checked, best_voltages
+    return best_parts, best_choices, best_score, checked, best_voltages, best_polarity, polarity_results
 
 def save_results(frequencies, parts, chosen, score, checked, best_voltages, args):
     """Save values for copying into your own LTspice schematic; no plotting."""
@@ -213,6 +220,14 @@ def save_results(frequencies, parts, chosen, score, checked, best_voltages, args
             for name, value in choice["parts"].items():
                 writer.writerow([name, value, "H" if name.startswith("L") else "F", section[0], choice["q"]])
         writer.writerow(["R7", args.mid_resistor, "ohm", "midrange_damping", ""])
+    with (args.output/"polarity_comparison.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        component_names = [name for section in SECTIONS for name in section[4]]
+        writer.writerow(["woofer_polarity", "midrange_polarity", "tweeter_polarity",
+                         "peak_to_peak_db", "rms_about_mean_db", "R7_ohm", *component_names])
+        for polarity, result in args.polarity_results.items():
+            writer.writerow([*polarity, *result["score"], result["midrange_resistor_ohm"],
+                             *(result["components_si"][name] for name in component_names)])
     # Preserve the complex winner as numbers, including phases, for inspection.
     total = np.sum(best_voltages, axis=0)
     headers, columns = ["frequency_hz"], [frequencies]
@@ -226,6 +241,8 @@ def save_results(frequencies, parts, chosen, score, checked, best_voltages, args
         "frequency_range_hz": [args.fmin, args.fmax],
         "points_per_decade": args.points_per_decade,
         "polarity_woofer_midrange_tweeter": args.polarity,
+        "tested_polarities_woofer_midrange_tweeter": list(args.polarity_results),
+        "polarity_note": "All signs are applied to complex branch voltages before summing. Globally reversed signs have identical magnitude scores.",
         "best_midrange_series_resistor_ohm": args.mid_resistor,
         "tested_midrange_resistors_ohm": args.tested_mid_resistors,
         "series_resistance_each_inductor_ohm": args.coil_resistance,
@@ -234,7 +251,7 @@ def save_results(frequencies, parts, chosen, score, checked, best_voltages, args
         "best_rms_about_mean_db": score[1],
         "best_components_si": parts,
         "example_design_q": design_qs,
-        "scope": "Independent Q=0.01..0.99 in steps of 0.01; rounded catalogue pairs and listed R7 values.",
+        "scope": "Independent Q=0.01..0.99 in steps of 0.01; rounded catalogue pairs, listed R7 values and selected polarities.",
         "q_note": "Design Q before rounding, not the actual Q of the interacting loaded circuit.",
         "measurement_points": "At each speaker/Zobel entry; midrange AFTER R7.",
         "limitation": "Best sampled electrical voltage sum, not a proof over all catalogue combinations, continuous Q or acoustic response.",
@@ -250,14 +267,16 @@ def main():
     parser.add_argument("--fmin", type=float, default=10.0)
     parser.add_argument("--fmax", type=float, default=20000.0)
     parser.add_argument("--points-per-decade", type=int, default=1000)
-    parser.add_argument("--polarity", type=int, nargs=3, choices=(-1, 1), default=[1, -1, 1], metavar=("W", "M", "T"))
+    parser.add_argument("--polarity", type=int, nargs=3, choices=(-1, 1), default=None, metavar=("W", "M", "T"),
+                        help="Fix W/M/T signs to +1 or -1; default tests all eight combinations.")
     # By default, try every resistor listed in Excel. A number overrides
     # the sweep; --mid-resistor 0 represents a wire/no damping resistor.
     parser.add_argument("--mid-resistor", type=float, default=None,
                         help="Use one fixed R-mid in ohm instead of sweeping Excel values.")
     parser.add_argument("--coil-resistance", type=float, default=0.001)
     args = parser.parse_args()
-    print("Polarity W/M/T:", args.polarity, "(default follows the reversed midrange source in the photo)")
+    polarities = [tuple(args.polarity)] if args.polarity is not None else POLARITIES
+    print("Testing polarities W/M/T:", polarities)
     if not (np.isfinite(args.fmin) and np.isfinite(args.fmax) and 0 < args.fmin < args.fmax):
         parser.error("Require finite 0 < fmin < fmax.")
     if args.points_per_decade < 1:
@@ -289,8 +308,8 @@ def main():
     print("Rounded section choices:", [len(c) for c in choices])
     circuits_per_resistor = int(np.prod([len(c) for c in choices]))
     print("R-mid values (ohm):", resistor_values)
-    print(f"Searching {circuits_per_resistor * len(resistor_values):,} circuits "
-          f"across {len(resistor_values)} resistor values.", flush=True)
+    print(f"Searching {circuits_per_resistor * len(resistor_values) * len(polarities):,} circuit/polarity combinations "
+          f"across {len(resistor_values)} resistor values and {len(polarities)} polarities.", flush=True)
     count = int(np.floor(np.log10(args.fmax / args.fmin) * args.points_per_decade))
     frequencies = args.fmin * 10**(np.arange(count+1) / args.points_per_decade)
     targets = [f for f in (400.0, 3000.0) if args.fmin <= f <= args.fmax]
@@ -301,20 +320,28 @@ def main():
     winning_result = None
     winning_resistor = None
     total_checked = 0
+    polarity_results = {polarity: None for polarity in polarities}
     for Rmid in resistor_values:
         args.mid_resistor = Rmid
         print(f"\nTesting R-mid = {Rmid:g} ohm", flush=True)
         result = search(frequencies, choices, args)
         total_checked += result[3]
+        for polarity, candidate in result[6].items():
+            previous = polarity_results[polarity]
+            if previous is None or candidate["score"] < previous["score"]:
+                polarity_results[polarity] = candidate
         if winning_result is None or result[2] < winning_result[2]:
             winning_result = result
             winning_resistor = Rmid
 
     # Use the winning resistor in EVERY output, including the CSV and JSON.
     args.mid_resistor = winning_resistor
-    parts, chosen, score, _, best_voltages = winning_result
+    parts, chosen, score, _, best_voltages, best_polarity, _ = winning_result
+    args.polarity = list(best_polarity)
+    args.polarity_results = polarity_results
     save_results(frequencies, parts, chosen, score, total_checked, best_voltages, args)
     print(f"Best sampled ripple: {score[0]:.6f} dB")
+    print("Best polarity W/M/T:", " ".join("+" if sign == 1 else "-" for sign in best_polarity))
     print(f"Best R-mid: {winning_resistor:g} ohm")
     print("Design Q values (before component rounding):")
     for section, choice in zip(SECTIONS, chosen):

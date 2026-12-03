@@ -1,0 +1,59 @@
+{
+  "filter_orders": {
+    "woofer": 4,
+    "midrange": 8,
+    "tweeter": 4
+  },
+  "frequency_range_hz": [
+    10.0,
+    20000.000000000004
+  ],
+  "frequency_points": 3303,
+  "frequency_grid": "3303 logarithmically spaced points from 10 Hz to 20000 Hz",
+  "points_per_decade": 1000,
+  "best_components_si": {
+    "Lw1": 0.00015,
+    "Cw1": 1e-07,
+    "Lw2": 0.00015,
+    "Cw2": 1e-07,
+    "Cm1": 1e-07,
+    "Lm1": 0.00015,
+    "Cm2": 1e-07,
+    "Lm2": 0.00015,
+    "Lm3": 0.00015,
+    "Cm3": 1e-07,
+    "Lm4": 0.00015,
+    "Cm4": 1e-07,
+    "Ct1": 1e-06,
+    "Lt1": 0.00015,
+    "Ct2": 6.8e-06,
+    "Lt2": 0.0033
+  },
+  "best_midrange_series_resistor_ohm": 1.0,
+  "polarity_woofer_midrange_tweeter": [
+    1,
+    1,
+    -1
+  ],
+  "series_resistance_each_inductor_ohm": 0.001,
+  "best_peak_to_peak_db": 5.2665407733908545,
+  "best_rms_about_mean_db": 2.0777603006786625,
+  "example_design_q": null,
+  "q_note": "Independent components; no single generating Q per block.",
+  "limitation": "Electrical sum on a finite frequency grid; crossover frequencies are not constrained.",
+  "search": "Limited sequential enumeration on one fixed frequency grid",
+  "circuit_limit": 1000000,
+  "requested_circuit_count": 1000000,
+  "limited_search_complete": true,
+  "full_search_complete": false,
+  "requested_range_complete": true,
+  "total_combinations": 486459948530660102460,
+  "range_start": 0,
+  "range_stop": 1000000,
+  "next_index": 1000000,
+  "combinations_evaluated": 1000000,
+  "best_combination_index": 924482,
+  "elapsed_seconds": 536.7854526999872,
+  "catalogue_radius": null,
+  "result_status": "Complete limited-range winner; entire catalogue not searched"
+}

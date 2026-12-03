@@ -1,0 +1,33 @@
+{
+  "signature": "3890dcbc26c6b9f99382cac5823d6f240396b6bf77bac8ee8dca5b1dad705153",
+  "total_combinations": 486459948530660102460,
+  "start_index": 0,
+  "stop_index": 486459948530660102460,
+  "next_index": 73664,
+  "best_row": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    6,
+    10,
+    0,
+    2
+  ],
+  "best_score": [
+    12.96777639591679,
+    4.122530223200257
+  ],
+  "best_index": 18422,
+  "elapsed_seconds": 90.07922919996781
+}

@@ -151,3 +151,18 @@ The checker finds the standard Windows LTspice installation, or accepts
 complex terminal voltage and their sum with the Python formulas on LTspice's
 own frequency grid. A mismatch fails the check. It saves numerical error
 metrics and an overlaid graph. It does not rerun the Q/resistor search.
+
+### Second-order polarity search
+
+Run `python simulate_second_order.py` to test all eight woofer/midrange/tweeter
+polarity combinations for every generated component set and R7 value. Signs
+are applied to the complex branch voltages before summing and converting to dB.
+The winner minimizes peak-to-peak ripple, with RMS variation as the tie-breaker.
+Globally reversed combinations (such as `+ + +` and `- - -`) have the same
+magnitude response; both are included, and the first equal-scoring result is kept.
+
+Use `python simulate_second_order.py --polarity 1 -1 1` to test only that polarity.
+The terminal and `results_second_order/summary.json` report the winning signs.
+`polarity_comparison.csv` records the best ripple, RMS variation, R7 and L/C
+values for each tested polarity across the resistor sweep. `response.csv`
+contains the signed branch responses and their complex sum for the overall winner.

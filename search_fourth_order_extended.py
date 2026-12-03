@@ -2,291 +2,504 @@ import argparse
 import csv
 import json
 from pathlib import Path
-from time import perf_counter
-from types import SimpleNamespace
 
 import numpy as np
-import simulate_filters as circuit
+import simulate_filters as original
 
-NAMES = circuit.WOOFER + circuit.MIDRANGE + circuit.TWEETER
+NAMES = (
+    "Lw1", "Cw1", "Lw2", "Cw2",
+    "Cm1", "Lm1", "Cm2", "Lm2", "Lm3", "Cm3", "Lm4", "Cm4",
+    "Ct1", "Lt1", "Ct2", "Lt2"
+)
+
 POLARITIES = ((1, 1, 1), (1, -1, 1), (1, 1, -1), (1, -1, -1))
 
+frequencies = np.logspace(np.log10(10), np.log10(20000), 3303)
 
-def frequency_grid(fmin, fmax, points_per_decade):
-    count = int(np.floor(np.log10(fmax/fmin)*points_per_decade))
-    frequencies = fmin*10**(np.arange(count+1)/points_per_decade)
-    targets = [f for f in (400., 3000.) if fmin <= f <= fmax]
-    return np.unique(np.concatenate((frequencies, [fmax], targets)))
+def speaker_loads(s, r):
+    Zw_speaker = 4.05 + r + s * 0.18e-3
+    Zw_zobel = 4.7 + 1 / (s * 8.2e-6)
+
+    Zm_speaker = 4.14 + r + s * 0.25e-3
+    Zm_zobel = 4.7 + 1 / (s * 15e-6)
+
+    Zt_speaker = 4.06 + r + s * 0.10e-3
+    Zt_zobel = 4.7 + 1 / (s * 5.6e-6)
+
+    Zw = (Zw_speaker * Zw_zobel) / (Zw_speaker + Zw_zobel)
+    Zm = (Zm_speaker * Zm_zobel) / (Zm_speaker + Zm_zobel)
+    Zt = (Zt_speaker * Zt_zobel) / (Zt_speaker + Zt_zobel)
+
+    return Zw, Zm, Zt
 
 
-def make_domains(catalogue, saved, radius, include_zero):
+def voltages(parts, s, loads, r):
+    Zw, Zm, Zt = loads
+
+    ZL1 = r + s * parts["Lw1"]
+    ZL2 = r + s * parts["Lw2"]
+    ZC1 = 1 / (s * parts["Cw1"])
+    ZC2 = 1 / (s * parts["Cw2"])
+
+    Zb = (ZC2 * Zw) / (ZC2 + Zw)
+
+    Vwoofer = (ZC1 * Zb) / ((ZL1 + ZC1) * (ZL2 + Zb) + ZL1 * ZC1)
+
+    ZC1 = 1 / (s * parts["Cm1"])
+    ZC2 = 1 / (s * parts["Cm2"])
+    ZL1 = r + s * parts["Lm1"]
+    ZL2 = r + s * parts["Lm2"]
+    ZL3 = r + s * parts["Lm3"]
+    ZL4 = r + s * parts["Lm4"]
+    ZC3 = 1 / (s * parts["Cm3"])
+    ZC4 = 1 / (s * parts["Cm4"])
+    Rmid = parts["Rmid"]
+
+    Za = (ZC4 * (Rmid + Zm)) / (ZC4 + Rmid + Zm)
+    Zb = (ZC3 * (ZL4 + Za)) / (ZC3 + ZL4 + Za)
+    Zc = (ZL2 * (ZL3 + Zb)) / (ZL2 + ZL3 + Zb)
+    Zd = (ZL1 * (ZC2 + Zc)) / (ZL1 + ZC2 + Zc)
+
+    Vmid = ((Zd / (ZC1 + Zd)) * (Zc / (ZC2 + Zc)) * (Zb / (ZL3 + Zb)) * (Za / (ZL4 + Za)) * (Zm / (Rmid + Zm)))
+
+    ZC1 = 1 / (s * parts["Ct1"])
+    ZC2 = 1 / (s * parts["Ct2"])
+    ZL1 = r + s * parts["Lt1"]
+    ZL2 = r + s * parts["Lt2"]
+
+    Zb = (ZL2 * Zt) / (ZL2 + Zt)
+
+    Vtweeter = (ZL1 * Zb) / ((ZC1 + ZL1) * (ZC2 + Zb) + ZC1 * ZL1)
+
+    return Vwoofer, Vmid, Vtweeter
+
+
+def evaluate(rows, domains, s, loads, r):
+    rows = np.atleast_2d(rows)
+    scores = []
+
+    names = list(NAMES) + ["Rmid"]
+
+    for row in rows:
+        parts = {}
+
+        for i in range(len(names)):
+            name = names[i]
+            selected_index = row[i]
+            parts[name] = domains[i][selected_index]
+
+        polarity = POLARITIES[row[-1]]
+
+        Vwoofer, Vmid, Vtweeter = voltages(parts, s, loads, r)
+
+        Vsum = (polarity[0] * Vwoofer + polarity[1] * Vmid + polarity[2] * Vtweeter)
+
+        magnitude = np.maximum(abs(Vsum), 1e-15)
+        level = 20 * np.log10(magnitude)
+
+        ripple = level.max() - level.min()
+        unevenness = np.std(level)
+
+        scores.append((ripple, unevenness))
+
+    return scores
+
+
+def is_better(score, best_score):
+    if best_score is None:
+        return True
+    if score[0] < best_score[0]:
+        return True
+    if score[0] == best_score[0]:
+        if score[1] < best_score[1]:
+            return True
+    return False
+
+
+def setup(args):
+    with args.start.open("r", encoding="utf-8") as file:
+        saved = json.load(file)
+
+    expected_orders = {"woofer": 4, "midrange": 8, "tweeter": 4}
+    if saved.get("filter_orders") != expected_orders:
+        raise ValueError("The starting circuit must be LP4 / BP8 / HP4.")
+
+    args.fmin = float(frequencies[0])
+    args.fmax = float(frequencies[-1])
+    args.coil_resistance = saved["series_resistance_each_inductor_ohm"]
+    if not np.isfinite(args.coil_resistance):
+        raise ValueError("Coil resistance must be finite.")
+    if args.coil_resistance < 0:
+        raise ValueError("Coil resistance cannot be negative.")
+
+    catalogue = original.read_components(args.components)
     domains = []
+
     for name in NAMES:
-        values = np.array(sorted(set(catalogue[name[0]])), dtype=float)
-        if not len(values) or np.any(~np.isfinite(values)) or np.any(values <= 0):
-            raise ValueError(f'Catalogue {name[0]} values must be finite and positive.')
-        original = saved['best_components_si'][name]
-        matches = np.flatnonzero(np.isclose(values, original, rtol=1e-10, atol=0))
-        if not len(matches):
-            raise ValueError(f'Saved {name} is absent from the current catalogue.')
-        index = int(matches[0])
-        if radius is not None:
-            values = values[max(0, index-radius):index+radius+1]
+        symbol = name[0]
+        values = []
+
+        for value in catalogue[symbol]:
+            if not np.isfinite(value):
+                raise ValueError("Catalogue L/C values must be finite.")
+            if value <= 0:
+                raise ValueError("Catalogue L/C values must be positive.")
+            if value not in values:
+                values.append(float(value))
+
+        if len(values) == 0:
+            raise ValueError("The catalogue needs both inductors and capacitors.")
+        values.sort()
+
+        if args.radius is not None:
+            starting_value = saved["best_components_si"][name]
+            closest_index = 0
+            closest_difference = abs(values[0] - starting_value)
+
+            for index in range(len(values)):
+                difference = abs(values[index] - starting_value)
+                if difference < closest_difference:
+                    closest_index = index
+                    closest_difference = difference
+
+            first = max(0, closest_index - args.radius)
+            last = min(len(values), closest_index + args.radius + 1)
+            nearby_values = []
+            for index in range(first, last):
+                nearby_values.append(values[index])
+            values = nearby_values
+
         domains.append(values)
-    resistors = sorted(set(catalogue['R']))
-    if include_zero:
-        resistors = sorted(set(resistors+[0.]))
-    if not resistors or any(not np.isfinite(r) or r < 0 for r in resistors):
-        raise ValueError('Catalogue resistors must be finite and nonnegative.')
-    domains += [np.array(resistors), np.arange(len(POLARITIES))]
-    return domains
+
+    resistors = []
+    for value in catalogue["R"]:
+        if not np.isfinite(value):
+            raise ValueError("Catalogue resistors must be finite.")
+        if value < 0:
+            raise ValueError("Catalogue resistors cannot be negative.")
+        if value not in resistors:
+            resistors.append(float(value))
+
+    if args.include_zero_resistor:
+        if 0.0 not in resistors:
+            resistors.append(0.0)
+    if len(resistors) == 0:
+        raise ValueError("The catalogue needs at least one resistor.")
+
+    resistors.sort()
+    domains.append(resistors)
+    domains.append([0, 1, 2, 3])
+    return saved, domains
 
 
-def saved_indices(saved, domains):
-    polarity = tuple(saved['polarity_woofer_midrange_tweeter'])
-    if polarity[0] == -1:
-        polarity = tuple(-p for p in polarity)
-    values = [saved['best_components_si'][name] for name in NAMES]
-    values += [saved['best_midrange_series_resistor_ohm'], POLARITIES.index(polarity)]
-    result = []
-    for value, domain in zip(values, domains):
-        matches = np.flatnonzero(np.isclose(domain, value, rtol=1e-10, atol=0))
-        if not len(matches):
-            raise ValueError('Saved resistor is absent from catalogue; use --include-zero-resistor if needed.')
-        result.append(int(matches[0]))
-    return np.array(result, dtype=int)
+def starting_row(saved, domains):
+    # A row contains catalogue INDICES, rather than actual component values.
+    signs = list(saved["polarity_woofer_midrange_tweeter"])
+    if signs[0] == -1:
+        for index in range(3):
+            signs[index] = -signs[index]
+
+    polarity_index = None
+    for index in range(len(POLARITIES)):
+        if list(POLARITIES[index]) == signs:
+            polarity_index = index
+    if polarity_index is None:
+        raise ValueError("Invalid starting polarity.")
+
+    starting_values = []
+    for name in NAMES:
+        starting_values.append(saved["best_components_si"][name])
+    starting_values.append(saved["best_midrange_series_resistor_ohm"])
+    starting_values.append(polarity_index)
+
+    row = []
+    for column in range(len(starting_values)):
+        starting_value = starting_values[column]
+        found_index = None
+
+        for index in range(len(domains[column])):
+            value = domains[column][index]
+            if np.isclose(value, starting_value, rtol=1e-10, atol=0):
+                found_index = index
+                break
+
+        if found_index is None:
+            raise ValueError("A starting value is missing from the selected catalogue.")
+        row.append(found_index)
+
+    return row
 
 
-class Evaluator:
-    def __init__(self, frequencies, domains, coil_resistance):
-        self.frequencies = frequencies
-        self.domains = domains
-        self.coil_resistance = coil_resistance
-        self.s = 2j*np.pi*frequencies
-        self.loads = circuit.speaker_loads(self.s, coil_resistance)
-        self.checked = 0
-
-    def voltages(self, rows):
-        rows = np.atleast_2d(rows)
-        parts = {name: self.domains[i][rows[:, i], None] for i, name in enumerate(NAMES)}
-        resistor = self.domains[-2][rows[:, -2], None]
-        signs = np.array(POLARITIES)[rows[:, -1]]
-        low = signs[:, 0, None]*circuit.low_pass_voltage(
-            self.s, parts, self.loads[0], self.coil_resistance)
-        mid = signs[:, 1, None]*circuit.band_pass_voltage(
-            self.s, parts, self.loads[1], self.coil_resistance, resistor)
-        high = signs[:, 2, None]*circuit.high_pass_voltage(
-            self.s, parts, self.loads[2], self.coil_resistance)
-        return low, mid, high
-
-    def scores(self, rows):
-        low, mid, high = self.voltages(rows)
-        levels = circuit.db(low+mid+high)
-        if not np.isfinite(levels).all():
-            raise ValueError('Nonfinite circuit response.')
-        self.checked += len(levels)
-        return list(zip(np.ptp(levels, axis=1).tolist(), np.std(levels, axis=1).tolist()))
-
-
-def neighbours(row, domains, rng):
-    """Try every allowed value of one component, keeping the others fixed."""
+def neighbours(row, domains):
+    # Make every possible replacement of ONE position, keeping the rest fixed.
     rows = []
-    for column, domain in enumerate(domains):
-        for value in range(len(domain)):
-            if value != row[column]:
+    for column in range(len(domains)):
+        for index in range(len(domains[column])):
+            if index != row[column]:
                 candidate = row.copy()
-                candidate[column] = value
+                candidate[column] = index
                 rows.append(candidate)
-    rng.shuffle(rows)
     return rows
 
 
-def search(evaluator, seed, budget, batch_size, rng, archive, keep=32):
-    domains = evaluator.domains
-    current = seed.copy()
-    current_score = evaluator.scores([current])[0]
-    archive[tuple(current)] = current_score
-    best = current.copy()
-    best_score = current_score
-    started = perf_counter()
-    next_report = 0
+def remember_finalist(finalists, row, score, maximum):
+    # Keep a short list of the best DISTINCT circuits, ordered best first.
+    for finalist in finalists:
+        if finalist["row"] == row:
+            return
 
-    while evaluator.checked < budget:
-        candidates = neighbours(current, domains, rng)
-        improved = False
-        for offset in range(0, len(candidates), batch_size):
-            remaining = budget-evaluator.checked
-            if remaining <= 0:
-                break
-            batch = candidates[offset:offset+min(batch_size, remaining)]
-            scores = evaluator.scores(batch)
-            for candidate, score in zip(batch, scores):
-                archive[tuple(candidate)] = score
-                if score < current_score:
-                    current, current_score = candidate.copy(), score
-                    improved = True
-                if score < best_score:
-                    best, best_score = candidate.copy(), score
-            # Keep memory bounded; retain the best distinct sampled circuits.
-            archive = dict(sorted(archive.items(), key=lambda item: item[1])[:keep])
-        if evaluator.checked >= next_report:
-            print(f'Checked {evaluator.checked:,}; best sampled ripple {best_score[0]:.6f} dB; '
-                  f'{perf_counter()-started:.1f} seconds', flush=True)
-            next_report = evaluator.checked+5000
-        if improved:
-            continue
-
-        # At a single-component local minimum: test a batch of larger moves.
-        remaining = budget-evaluator.checked
-        if remaining <= 0:
+    finalist = {"row": row.copy(), "score": score}
+    insert_at = len(finalists)
+    for index in range(len(finalists)):
+        if is_better(score, finalists[index]["score"]):
+            insert_at = index
             break
-        mutations = []
-        for _ in range(min(batch_size, remaining)):
-            if rng.random() < .20:
-                candidate = np.array([rng.integers(len(d)) for d in domains])
-            else:
-                candidate = best.copy()
-                columns = rng.choice(len(domains), size=int(rng.integers(2, 7)), replace=False)
-                for column in columns:
-                    candidate[column] = rng.integers(len(domains[column]))
-            mutations.append(candidate)
-        scores = evaluator.scores(mutations)
-        # Allow a worse restart so the following local pass explores elsewhere.
-        index = min(range(len(scores)), key=lambda i: scores[i])
-        current, current_score = mutations[index].copy(), scores[index]
-        for candidate, score in zip(mutations, scores):
-            archive[tuple(candidate)] = score
-            if score < best_score:
-                best, best_score = candidate.copy(), score
-        archive = dict(sorted(archive.items(), key=lambda item: item[1])[:keep])
-    return best, best_score, archive
+
+    finalists.insert(insert_at, finalist)
+    if len(finalists) > maximum:
+        finalists.pop()
 
 
-def save_result(row, score, evaluator, args, saved, original_score, coarse_count):
-    domains = evaluator.domains
-    parts = {name: float(domains[i][row[i]]) for i, name in enumerate(NAMES)}
-    Rmid = float(domains[-2][row[-2]])
-    polarity = list(POLARITIES[row[-1]])
+def save_result(row, score, domains, args, extra):
+    # Turn the winning indices back into actual component values.
+    names = list(NAMES) + ["Rmid"]
+    parts = {}
+    for column in range(len(names)):
+        name = names[column]
+        selected_index = row[column]
+        parts[name] = float(domains[column][selected_index])
+
     args.output.mkdir(parents=True, exist_ok=True)
-    with (args.output/'best_components.csv').open('w', newline='', encoding='utf-8') as file:
+    s = 2j * np.pi * frequencies
+    loads = speaker_loads(s, args.coil_resistance)
+    polarity = POLARITIES[row[-1]]
+
+    Vwoofer, Vmid, Vtweeter = voltages(parts, s, loads, args.coil_resistance)
+    Vwoofer = polarity[0] * Vwoofer
+    Vmid = polarity[1] * Vmid
+    Vtweeter = polarity[2] * Vtweeter
+    Vsum = Vwoofer + Vmid + Vtweeter
+
+    # Check that the exported voltages reproduce the winning score.
+    level = 20 * np.log10(np.maximum(abs(Vsum), 1e-15))
+    ripple = float(level.max() - level.min())
+    unevenness = float(np.std(level))
+    if not np.allclose([ripple, unevenness], score, rtol=1e-10, atol=1e-10):
+        raise ValueError("Saved voltages and search score disagree.")
+
+    with (args.output / "best_components.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
-        writer.writerow(['component', 'value', 'unit'])
-        for name, value in parts.items():
-            writer.writerow([name, value, 'H' if name.startswith('L') else 'F'])
-        writer.writerow(['Rmid', Rmid, 'ohm'])
-    low, mid, high = [v[0] for v in evaluator.voltages([row])]
-    headers, columns = ['frequency_hz'], [evaluator.frequencies]
-    for name, voltage in zip(('woofer','midrange','tweeter','sum'), (low,mid,high,low+mid+high)):
-        headers += [name+'_real_v',name+'_imag_v',name+'_db',name+'_phase_deg']
-        columns += [voltage.real,voltage.imag,circuit.db(voltage),np.angle(voltage,deg=True)]
-    np.savetxt(args.output/'response.csv', np.column_stack(columns), delimiter=',',
-               header=','.join(headers), comments='')
-    report = {
-        'filter_orders': {'woofer':4,'midrange':8,'tweeter':4},
-        'component_workbook':str(args.components.resolve()),
-        'frequency_range_hz':[args.fmin,args.fmax],
-        'points_per_decade':args.final_points_per_decade,
-        'polarity_woofer_midrange_tweeter':polarity,
-        'best_midrange_series_resistor_ohm':Rmid,
-        'series_resistance_each_inductor_ohm':args.coil_resistance,
-        'best_components_si':parts,
-        'best_peak_to_peak_db':score[0],
-        'best_rms_about_mean_db':score[1],
-        'saved_starting_design_ripple_db_on_final_grid':original_score[0],
-        'coarse_candidate_evaluations':coarse_count,
-        'dense_candidate_evaluations':evaluator.checked,
-        'random_seed':args.seed,
-        'catalogue_radius':args.radius,
-        'example_design_q':None,
-        'q_note':'Components are varied independently; there is no single generating Q per fourth-order block.',
-        'search':'Independent catalogue components, Rmid and relative source polarities; local improvement plus random multicomponent restarts.',
-        'limitation':'Finite heuristic search on sampled frequency grids, not every combination or a guaranteed global optimum. Crossover frequencies are not constrained; inspect individual branches. Electrical sum only.',
-        'starting_result':str(args.start.resolve()),
-    }
-    (args.output/'summary.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
-    # Reuse the already verified LTspice exporter with the actual winning values.
-    export_args = SimpleNamespace(polarity=polarity,mid_resistor=Rmid,
-        coil_resistance=args.coil_resistance,points_per_decade=args.final_points_per_decade,
-        fmin=args.fmin,fmax=args.fmax)
-    circuit.save_netlist(args.output/'best_filter.cir',parts,export_args)
-    print(f'\nFinal dense-grid ripple: {score[0]:.6f} dB (starting design: {original_score[0]:.6f} dB)')
-    print('Polarity W/M/T:',polarity)
-    print(f'Rmid = {Rmid:g} ohm')
-    for name,value in parts.items():
-        factor,unit=(1000,'mH') if name.startswith('L') else (1e6,'uF')
-        print(f'{name} = {value*factor:g} {unit}')
-    print('Saved:',args.output.resolve())
-    print('LTspice: open best_filter.cir, run, and plot V(sum_out).')
+        writer.writerow(["component", "value", "unit"])
+        for name in names:
+            if name == "Rmid":
+                unit = "ohm"
+            elif name.startswith("L"):
+                unit = "H"
+            else:
+                unit = "F"
+            writer.writerow([name, parts[name], unit])
+
+    # Write one frequency per CSV row, with the three voltages and their sum.
+    branch_names = ["woofer", "midrange", "tweeter", "sum"]
+    branch_voltages = [Vwoofer, Vmid, Vtweeter, Vsum]
+    headers = ["frequency_hz"]
+    for name in branch_names:
+        headers.append(name + "_real_v")
+        headers.append(name + "_imag_v")
+        headers.append(name + "_db")
+        headers.append(name + "_phase_deg")
+
+    with (args.output / "response.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(headers)
+        for index in range(len(frequencies)):
+            values = [float(frequencies[index])]
+            for voltage in branch_voltages:
+                value = voltage[index]
+                magnitude = max(abs(value), 1e-15)
+                values.append(float(value.real))
+                values.append(float(value.imag))
+                values.append(float(20 * np.log10(magnitude)))
+                values.append(float(np.angle(value, deg=True)))
+            writer.writerow(values)
+
+    # Summary values remain compatible with the existing LTspice checker.
+    filter_parts = {}
+    for name in NAMES:
+        filter_parts[name] = parts[name]
+
+    summary = {}
+    summary["filter_orders"] = {"woofer": 4, "midrange": 8, "tweeter": 4}
+    summary["frequency_range_hz"] = [args.fmin, args.fmax]
+    summary["frequency_points"] = len(frequencies)
+    summary["frequency_grid"] = "3303 logarithmically spaced points from 10 Hz to 20000 Hz"
+    summary["points_per_decade"] = 1000  # Sweep setting for the LTspice export.
+    summary["best_components_si"] = filter_parts
+    summary["best_midrange_series_resistor_ohm"] = parts["Rmid"]
+    summary["polarity_woofer_midrange_tweeter"] = list(polarity)
+    summary["series_resistance_each_inductor_ohm"] = args.coil_resistance
+    summary["best_peak_to_peak_db"] = ripple
+    summary["best_rms_about_mean_db"] = unevenness
+    summary["example_design_q"] = None
+    summary["q_note"] = "Independent components; no single generating Q per block."
+    summary["limitation"] = "Electrical sum on a finite frequency grid; crossover frequencies are not constrained."
+    for name in extra:
+        summary[name] = extra[name]
+
+    with (args.output / "summary.json").open("w", encoding="utf-8") as file:
+        json.dump(summary, file, indent=2)
+
+    # Keep using the verified exporter, so the LTspice connections stay the same.
+    export = argparse.Namespace()
+    export.polarity = polarity
+    export.mid_resistor = parts["Rmid"]
+    export.coil_resistance = args.coil_resistance
+    export.points_per_decade = 1000
+    export.fmin = args.fmin
+    export.fmax = args.fmax
+    original.save_netlist(args.output / "best_filter.cir", filter_parts, export)
+
+    print(f"Best ripple: {ripple:.6f} dB")
+    print("Polarity W/M/T:", polarity)
+    print("Rmid:", parts["Rmid"], "ohm")
+    for name in NAMES:
+        if name.startswith("L"):
+            value = parts[name] * 1000
+            unit = "mH"
+        else:
+            value = parts[name] * 1000000
+            unit = "uF"
+        print(f"  {name} = {value:g} {unit}")
+    print("Saved:", args.output.resolve())
+
+
+def parser_for_search(description="Search the LP4 / BP8 / HP4 circuit."):
+    # Command-line options let you change settings without editing formulas.
+    here = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--components", type=Path, default=here / "list_of_components.xlsx")
+    parser.add_argument("--start", type=Path, default=here / "results_fourth_order/summary.json")
+    parser.add_argument("--output", type=Path, default=here / "results_fourth_order_extended")
+    parser.add_argument("--radius", type=int, help="Optional LC catalogue steps from starting values.")
+    parser.add_argument("--include-zero-resistor", action="store_true")
+    parser.add_argument("--batch-size", type=int, default=64)
+    return parser
 
 
 def main():
-    here = Path(__file__).resolve().parent
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--components',type=Path,default=here/'list_of_components.xlsx')
-    parser.add_argument('--start',type=Path,default=here/'results_fourth_order'/'summary.json')
-    parser.add_argument('--output',type=Path,default=here/'results_fourth_order_extended')
-    parser.add_argument('--evaluations',type=int,default=80000,help='Coarse search budget; larger means a longer search.')
-    parser.add_argument('--points-per-decade',type=int,default=200,help='Frequency density during exploration.')
-    parser.add_argument('--final-points-per-decade',type=int,default=1000,help='Density used to choose and save the winner.')
-    parser.add_argument('--finalists',type=int,default=8,help='Number of coarse finalists to polish on the dense grid.')
-    parser.add_argument('--radius',type=int,default=None,help='Optional maximum catalogue steps from saved LC values; default uses all values.')
-    parser.add_argument('--include-zero-resistor',action='store_true',help='Also allow a wire instead of Rmid.')
-    parser.add_argument('--seed',type=int,default=42,help='Use another integer for a different random exploration.')
-    parser.add_argument('--batch-size',type=int,default=64)
+    parser = parser_for_search()
+    parser.add_argument("--evaluations", type=int, default=80000)
+    parser.add_argument("--finalists", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    for name in ('evaluations','points_per_decade','final_points_per_decade','finalists','batch_size'):
-        if getattr(args,name)<1:
-            parser.error(f'{name} must be positive.')
-    if args.radius is not None and args.radius<0:
-        parser.error('radius must be nonnegative.')
-    saved=json.loads(args.start.read_text(encoding='utf-8'))
-    if saved.get('filter_orders') != {'woofer':4,'midrange':8,'tweeter':4}:
-        parser.error('Starting summary must describe the fourth-order LP/HP and eighth-order BP.')
-    args.fmin,args.fmax=saved['frequency_range_hz']
-    args.coil_resistance=saved['series_resistance_each_inductor_ohm']
-    if not (0<args.fmin<args.fmax and np.isfinite([args.fmin,args.fmax,args.coil_resistance]).all() and args.coil_resistance>=0):
-        parser.error('Invalid saved frequency range or coil resistance.')
-    catalogue=circuit.read_components(args.components)
-    domains=make_domains(catalogue,saved,args.radius,args.include_zero_resistor)
-    seed=saved_indices(saved,domains)
-    total=1
-    for domain in domains:
-        total *= len(domain)
-    print(f'Allowed circuits: {total:,}. This samples that space; it does not enumerate it.')
-    print('Zobel/speaker models are fixed. All 16 filter components, Rmid and relative polarities can vary.')
-    print('No single design Q is assigned, and crossover frequencies are not constrained.',flush=True)
-    rng=np.random.default_rng(args.seed)
-    coarse=Evaluator(frequency_grid(args.fmin,args.fmax,args.points_per_decade),domains,args.coil_resistance)
-    _,_,archive=search(coarse,seed,args.evaluations,args.batch_size,rng,{},keep=max(32,args.finalists))
 
-    # A coarse grid can miss narrow peaks. Recheck the finalists densely,
-    # ALWAYS including the original saved design so the reported sampled
-    # winner cannot be worse than that design on the final frequency grid.
-    dense=Evaluator(frequency_grid(args.fmin,args.fmax,args.final_points_per_decade),domains,args.coil_resistance)
-    original_score=dense.scores([seed])[0]
-    finalists=[seed]+[np.array(row) for row,_ in sorted(archive.items(),key=lambda item:item[1])[:args.finalists]]
-    best=seed.copy()
-    best_score=original_score
-    for number,row in enumerate(finalists,1):
-        score=dense.scores([row])[0]
-        # Polish each finalist with at most three complete single-component
-        # passes on the dense grid. All final rankings use that grid.
-        for _ in range(3):
-            candidates=neighbours(row,domains,rng)
-            improved=False
-            for offset in range(0,len(candidates),args.batch_size):
-                batch=candidates[offset:offset+args.batch_size]
-                for candidate,candidate_score in zip(batch,dense.scores(batch)):
-                    if candidate_score<score:
-                        row,score=candidate.copy(),candidate_score
-                        improved=True
-            if not improved:
+    if args.evaluations < 1:
+        parser.error("evaluations must be positive.")
+    if args.finalists < 1:
+        parser.error("finalists must be positive.")
+    if args.batch_size < 1:
+        parser.error("batch-size must be positive.")
+    if args.radius is not None:
+        if args.radius < 0:
+            parser.error("radius cannot be negative.")
+    if args.seed < 0:
+        parser.error("seed cannot be negative.")
+
+    saved, domains = setup(args)
+    starting_circuit = starting_row(saved, domains)
+    s = 2j * np.pi * frequencies
+    loads = speaker_loads(s, args.coil_resistance)
+    rng = np.random.default_rng(args.seed)
+
+    best = starting_circuit.copy()
+    best_score = evaluate([best], domains, s, loads, args.coil_resistance)[0]
+    starting_ripple = best_score[0]
+    finalists = []
+    remember_finalist(finalists, best, best_score, args.finalists)
+    checked = 1
+
+    print("Exploration budget:", args.evaluations, "evaluations, not all combinations.")
+    print("Repeated circuits can occur; this is a limit on calculation attempts.")
+    print("Single-position changes per full round:", len(neighbours(best, domains)))
+    print("Additional random candidates per round:", args.batch_size)
+    print("Frequency points per circuit:", len(frequencies), flush=True)
+
+    # Explore one-component replacements and random changes to several parts.
+    while checked < args.evaluations:
+        rows = neighbours(best, domains)
+
+        for trial in range(args.batch_size):
+            candidate = best.copy()
+            if rng.random() < 0.2:
+                columns = list(range(len(domains)))
+            else:
+                columns = rng.choice(len(domains), size=4, replace=False)
+
+            for column in columns:
+                number_of_choices = len(domains[column])
+                candidate[column] = int(rng.integers(number_of_choices))
+            rows.append(candidate)
+
+        rng.shuffle(rows)
+        remaining = args.evaluations - checked
+        rows = rows[:remaining]
+
+        for first in range(0, len(rows), args.batch_size):
+            last = first + args.batch_size
+            batch = rows[first:last]
+            scores = evaluate(batch, domains, s, loads, args.coil_resistance)
+
+            for index in range(len(batch)):
+                row = batch[index]
+                score = scores[index]
+                remember_finalist(finalists, row, score, args.finalists)
+                if is_better(score, best_score):
+                    best = row.copy()
+                    best_score = score
+            checked = checked + len(batch)
+
+        print(f"Checked {checked:,}; best ripple {best_score[0]:.6f} dB", flush=True)
+
+    # Keep the original as a fallback, then polish each promising candidate.
+    candidates = [starting_circuit.copy()]
+    for finalist in finalists:
+        candidates.append(finalist["row"].copy())
+
+    best = starting_circuit.copy()
+    best_score = evaluate([best], domains, s, loads, args.coil_resistance)[0]
+
+    for row in candidates:
+        score = evaluate([row], domains, s, loads, args.coil_resistance)[0]
+        for pass_number in range(3):
+            previous_score = score
+            rows = neighbours(row, domains)
+
+            for first in range(0, len(rows), args.batch_size):
+                last = first + args.batch_size
+                batch = rows[first:last]
+                scores = evaluate(batch, domains, s, loads, args.coil_resistance)
+
+                for index in range(len(batch)):
+                    if is_better(scores[index], score):
+                        row = batch[index].copy()
+                        score = scores[index]
+
+            if score == previous_score:
                 break
-        if score<best_score:
-            best,best_score=row.copy(),score
-        print(f'Dense finalist {number}/{len(finalists)}; best ripple {best_score[0]:.6f} dB',flush=True)
-    save_result(best,best_score,dense,args,saved,original_score,coarse.checked)
+
+        if is_better(score, best_score):
+            best = row.copy()
+            best_score = score
+
+    extra = {}
+    extra["search"] = "Finite heuristic, not exhaustive"
+    extra["exploration_evaluations"] = checked
+    extra["seed"] = args.seed
+    extra["starting_design_ripple_db"] = float(starting_ripple)
+    save_result(best, best_score, domains, args, extra)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
+
+
