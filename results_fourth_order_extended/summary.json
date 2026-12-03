@@ -1,0 +1,50 @@
+{
+  "filter_orders": {
+    "woofer": 4,
+    "midrange": 8,
+    "tweeter": 4
+  },
+  "component_workbook": "C:\\Users\\kangy\\Documents\\GitHub\\BoomingBass-2.3\\list_of_components.xlsx",
+  "frequency_range_hz": [
+    10.0,
+    20000.0
+  ],
+  "points_per_decade": 1000,
+  "polarity_woofer_midrange_tweeter": [
+    1,
+    -1,
+    -1
+  ],
+  "best_midrange_series_resistor_ohm": 22.0,
+  "series_resistance_each_inductor_ohm": 0.001,
+  "best_components_si": {
+    "Lw1": 0.00015,
+    "Cw1": 1e-07,
+    "Lw2": 0.00015,
+    "Cw2": 3.9e-06,
+    "Cm1": 2.2e-07,
+    "Lm1": 0.0033,
+    "Cm2": 3.3e-05,
+    "Lm2": 0.0047,
+    "Lm3": 0.00022,
+    "Cm3": 3.3e-06,
+    "Lm4": 0.00033,
+    "Cm4": 4.7e-07,
+    "Ct1": 3.9e-06,
+    "Lt1": 0.00047,
+    "Ct2": 0.0001,
+    "Lt2": 0.0068
+  },
+  "best_peak_to_peak_db": 0.12293308004024536,
+  "best_rms_about_mean_db": 0.03125774907009634,
+  "saved_starting_design_ripple_db_on_final_grid": 2.5692457980145056,
+  "coarse_candidate_evaluations": 500000,
+  "dense_candidate_evaluations": 8499,
+  "random_seed": 42,
+  "catalogue_radius": null,
+  "example_design_q": null,
+  "q_note": "Components are varied independently; there is no single generating Q per fourth-order block.",
+  "search": "Independent catalogue components, Rmid and relative source polarities; local improvement plus random multicomponent restarts.",
+  "limitation": "Finite heuristic search on sampled frequency grids, not every combination or a guaranteed global optimum. Crossover frequencies are not constrained; inspect individual branches. Electrical sum only.",
+  "starting_result": "C:\\Users\\kangy\\Documents\\GitHub\\BoomingBass-2.3\\results_fourth_order\\summary.json"
+}

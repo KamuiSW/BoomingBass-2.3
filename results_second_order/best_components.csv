@@ -1,0 +1,10 @@
+component,value,unit,section,design_q_before_rounding
+L1,0.0033,H,woofer_lp,0.41
+C1,4.7e-05,F,woofer_lp,0.41
+L2,0.0033,H,midrange_hp,0.42
+C2,4.7e-05,F,midrange_hp,0.42
+L3,0.00047,H,midrange_lp,0.41
+C3,5.6e-06,F,midrange_lp,0.41
+L4,0.00047,H,tweeter_hp,0.4
+C4,5.6e-06,F,tweeter_hp,0.4
+R7,1.5,ohm,midrange_damping,

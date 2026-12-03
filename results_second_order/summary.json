@@ -1,0 +1,59 @@
+{
+  "filter_orders": {
+    "woofer": 2,
+    "midrange": 4,
+    "tweeter": 2
+  },
+  "frequency_range_hz": [
+    10.0,
+    20000.0
+  ],
+  "points_per_decade": 1000,
+  "polarity_woofer_midrange_tweeter": [
+    1,
+    -1,
+    1
+  ],
+  "best_midrange_series_resistor_ohm": 1.5,
+  "tested_midrange_resistors_ohm": [
+    1.0,
+    1.5,
+    1.8,
+    2.2,
+    2.7,
+    3.3,
+    4.7,
+    5.6,
+    6.8,
+    8.2,
+    10.0,
+    12.0,
+    15.0,
+    18.0,
+    22.0
+  ],
+  "series_resistance_each_inductor_ohm": 0.001,
+  "combinations_evaluated": 2073600,
+  "best_peak_to_peak_db": 0.6618100994340577,
+  "best_rms_about_mean_db": 0.19081030713379407,
+  "best_components_si": {
+    "L1": 0.0033,
+    "C1": 4.7e-05,
+    "L2": 0.0033,
+    "C2": 4.7e-05,
+    "L3": 0.00047,
+    "C3": 5.6e-06,
+    "L4": 0.00047,
+    "C4": 5.6e-06
+  },
+  "example_design_q": {
+    "woofer_lp": 0.41,
+    "midrange_hp": 0.42,
+    "midrange_lp": 0.41,
+    "tweeter_hp": 0.4
+  },
+  "scope": "Independent Q=0.01..0.99 in steps of 0.01; rounded catalogue pairs and listed R7 values.",
+  "q_note": "Design Q before rounding, not the actual Q of the interacting loaded circuit.",
+  "measurement_points": "At each speaker/Zobel entry; midrange AFTER R7.",
+  "limitation": "Best sampled electrical voltage sum, not a proof over all catalogue combinations, continuous Q or acoustic response."
+}

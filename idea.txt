@@ -1,0 +1,5 @@
+run through all the Q's to get possible L and C's for all 4 branches.
+group the Q's that has the same components together
+using the C and L's, calculate the voltage that passes through the filter
+put the calculated data into an excel sheet, then find the combination that has the smallest "max" to "min"
+

@@ -1,0 +1,76 @@
+{
+  "component_workbook": "C:\\Users\\kangy\\Documents\\GitHub\\BoomingBass-2.3\\list_of_components.xlsx",
+  "output_nodes": {
+    "woofer": "w_out",
+    "midrange": "m_out (after Rmid)",
+    "tweeter": "t_out (after the second series capacitor)"
+  },
+  "ltspice_sum_trace": "V(sum_out)",
+  "ltspice_sum_definition": "V(w_out)+V(m_out)+V(t_out)",
+  "filter_orders": {
+    "woofer": 4,
+    "midrange": 8,
+    "tweeter": 4
+  },
+  "frequency_range_hz": [
+    10.0,
+    20000.0
+  ],
+  "frequency_points": 3305,
+  "points_per_decade": 1000,
+  "polarity_woofer_midrange_tweeter": [
+    1,
+    1,
+    1
+  ],
+  "best_midrange_series_resistor_ohm": 2.7,
+  "tested_midrange_resistors_ohm": [
+    1.0,
+    1.5,
+    1.8,
+    2.2,
+    2.7,
+    3.3,
+    4.7,
+    5.6,
+    6.8,
+    8.2,
+    10.0,
+    12.0,
+    15.0,
+    18.0,
+    22.0
+  ],
+  "series_resistance_each_inductor_ohm": 0.001,
+  "combinations_evaluated": 20473950,
+  "best_peak_to_peak_db": 2.5692457980145056,
+  "best_rms_about_mean_db": 0.7924673152751134,
+  "best_mean_level_db": 0.7011381310747166,
+  "best_components_si": {
+    "Lw1": 0.0022,
+    "Lw2": 0.0015,
+    "Cw1": 0.0001,
+    "Cw2": 4.7e-05,
+    "Lm1": 0.001,
+    "Lm2": 0.0033,
+    "Cm1": 0.0001,
+    "Cm2": 0.0001,
+    "Lm3": 0.00068,
+    "Lm4": 0.00022,
+    "Cm3": 2.2e-05,
+    "Cm4": 3.3e-06,
+    "Lt1": 0.00015,
+    "Lt2": 0.00047,
+    "Ct1": 1.5e-05,
+    "Ct2": 1.5e-05
+  },
+  "example_design_q": {
+    "woofer_lp": 0.82,
+    "midrange_hp": 0.88,
+    "midrange_lp": 0.55,
+    "tweeter_hp": 0.95
+  },
+  "scope": "Four independent design Qs from 0.01 to 0.99 in steps of 0.01, with nearest catalogue rounding; each R-mid value is tested with every generated component combination.",
+  "limitation": "Winner is best among the sampled Qs and selected R-mid values on the sampled frequency grid; not a proof over continuous Q/frequency or all independent catalogue choices.",
+  "q_note": "Design Qs generate parts under an ideal resistive-load approximation. The ranking uses the complete fixed complex loads and interacting midrange ladder."
+}

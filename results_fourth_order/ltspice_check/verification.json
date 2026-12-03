@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "frequency_points": 3303,
+  "midrange_resistor_ohm": 2.7,
+  "source_polarities": [
+    1,
+    1,
+    1
+  ],
+  "max_complex_error_v": {
+    "w_out": 6.77599954797753e-16,
+    "m_out": 2.5365619957353453e-15,
+    "t_out": 1.5553031891404223e-15,
+    "sum_out": 2.648295014812466e-15
+  },
+  "sum_observation_error_v": 1.1116099371267112e-15,
+  "max_sum_magnitude_difference_db": 8.881784197001252e-15,
+  "python_ripple_db": 2.569245798014506,
+  "ltspice_ripple_db": 2.5692457980145056,
+  "measurement_points": {
+    "w_out": "after second series inductor",
+    "m_out": "after damping resistor",
+    "t_out": "after second series capacitor"
+  }
+}

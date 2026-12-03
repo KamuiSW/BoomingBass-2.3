@@ -13,7 +13,7 @@ plt.plot(file_high["Frequency (Hz)"], file_high["Power Response [dB]"], label="H
 plt.xlabel("Frequency (Hz)")
 plt.ylabel("Power Response [dB]")
 
-plt.xscale('log',base=10)
+#plt.xscale('log',base=10)
 
 plt.grid(True, alpha=0.3)
 
